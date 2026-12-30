@@ -1,0 +1,53 @@
+# Compila y prueba en los dos sistemas con cada subida. Aquí los warnings son errores.
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        build_type: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Instalar Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+
+      # No hay preset linux-release: Release usa linux-debug y solo cambia el tipo de build.
+      - name: Configurar
+        run: cmake --preset linux-debug -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DMATH_WARNINGS_AS_ERRORS=ON
+
+      # Sin buildPresets, se compila dando la carpeta (el binaryDir del preset).
+      - name: Compilar
+        run: cmake --build projects/out/build/linux-debug
+
+      - name: Tests
+        run: ctest --preset linux-debug
+
+  windows:
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [x64-debug, x64-release]
+    steps:
+      - uses: actions/checkout@v7
+
+      # Los presets piden cl.exe, que solo está en el PATH después de vcvars64.bat.
+      # CMAKE_PROJECT_TOP_LEVEL_INCLUDES va vacío porque los presets cargan ahí
+      # SegmentHeap.cmake, que no viene en todas las versiones de Visual Studio.
+      - name: Configurar, compilar y tests
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cmake --preset ${{ matrix.preset }} -DMATH_WARNINGS_AS_ERRORS=ON -DCMAKE_PROJECT_TOP_LEVEL_INCLUDES= || exit /b 1
+          cmake --build projects/out/build/${{ matrix.preset }} || exit /b 1
+          ctest --preset ${{ matrix.preset }} || exit /b 1
